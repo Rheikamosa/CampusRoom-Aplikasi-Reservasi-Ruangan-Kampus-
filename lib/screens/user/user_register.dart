@@ -1,3 +1,5 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -9,11 +11,62 @@ class UserRegisterScreen extends StatefulWidget {
 }
 
 class _UserRegisterScreenState extends State<UserRegisterScreen> {
-  // State untuk mengontrol visibility password (Hanya untuk field "Password" yang baru)
+  // 👉 TAMBAHKAN INI (Controller untuk ambil isi input)
+  final TextEditingController usernameController = TextEditingController();
+  final TextEditingController nimController = TextEditingController();
+  final TextEditingController prodiController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
   bool _obscurePassword = true;
 
   // Warna utama
   final Color _primaryColor = const Color(0xFF34699A);
+
+  // FUNGSI REGISTER
+  Future<void> registerUser() async {
+    try {
+      UserCredential userCredential = await FirebaseAuth.instance
+          .createUserWithEmailAndPassword(
+            email: emailController.text.trim(),
+            password: passwordController.text.trim(),
+          );
+
+      String uid = userCredential.user!.uid;
+
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        "username": usernameController.text.trim(),
+        "nim": nimController.text.trim(),
+        "prodi": prodiController.text.trim(),
+        "email": emailController.text.trim(),
+        "role": "user",
+        "created_at": Timestamp.now(),
+      });
+
+      if (!mounted) return;
+
+      // ✅ NOTIF BERHASIL
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Registrasi berhasil, silakan login")),
+      );
+
+      // ✅ PINDAH KE LOGIN
+      Navigator.pushReplacementNamed(context, '/user-login');
+    } on FirebaseAuthException catch (e) {
+      String message = "Registrasi gagal";
+
+      if (e.code == 'email-already-in-use') {
+        message = "Email sudah terdaftar, silakan login";
+      } else if (e.code == 'weak-password') {
+        message = "Password minimal 6 karakter";
+      }
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,12 +120,16 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
             // --- Input Fields ---
 
             // 1. Input Username
-            _buildTextField(labelText: "Username"),
+            _buildTextField(
+              labelText: "Username",
+              controller: usernameController,
+            ),
             const SizedBox(height: 20),
 
             // 2. Input NIM (menggantikan Phone number)
             _buildTextField(
               labelText: "NIM",
+              controller: nimController,
               keyboardType: TextInputType.number,
             ),
             const SizedBox(height: 20),
@@ -80,6 +137,7 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
             // 3. Input Study Program (menggantikan Email)
             _buildTextField(
               labelText: "Study Program",
+              controller: prodiController,
               keyboardType: TextInputType.text, // Tetap text
             ),
             const SizedBox(height: 20),
@@ -87,6 +145,7 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
             // 4. Input Email (menggantikan Password)
             _buildTextField(
               labelText: "Email",
+              controller: emailController,
               keyboardType: TextInputType.emailAddress,
               obscureText: false, // Email tidak disembunyikan
             ),
@@ -94,6 +153,7 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
 
             // 5. Input Password (menggantikan Confirm password)
             TextField(
+              controller: passwordController,
               obscureText: _obscurePassword,
               decoration: _buildInputDecoration(
                 labelText: "Password",
@@ -114,11 +174,7 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
               width: double.infinity,
               height: 50,
               child: ElevatedButton(
-                onPressed: () {
-                  // TODO: Tambahkan fungsi validasi dan registrasi di sini
-                  // Navigasi: Kembali ke LoginScreen setelah (asumsi) registrasi berhasil
-                  Navigator.pop(context);
-                },
+                onPressed: registerUser,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _primaryColor,
                   shape: RoundedRectangleBorder(
@@ -166,10 +222,12 @@ class _UserRegisterScreenState extends State<UserRegisterScreen> {
   // Helper function untuk membuat TextField yang lebih ringkas
   Widget _buildTextField({
     required String labelText,
+    required TextEditingController controller,
     TextInputType keyboardType = TextInputType.text,
     bool obscureText = false, // Tambahkan parameter untuk obscureText
   }) {
     return TextField(
+      controller: controller,
       keyboardType: keyboardType,
       obscureText: obscureText,
       decoration: _buildInputDecoration(labelText: labelText),

@@ -1,3 +1,5 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'firebase_options.dart';
 import 'package:flutter/material.dart';
 // 1. Screens Auth
 import 'screens/auth/splash.dart';
@@ -23,7 +25,9 @@ import 'screens/admin/admin_time.dart';
 import 'screens/admin/admin_room_edit.dart';
 import 'screens/admin/admin_time_edit.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const MyApp());
 }
 

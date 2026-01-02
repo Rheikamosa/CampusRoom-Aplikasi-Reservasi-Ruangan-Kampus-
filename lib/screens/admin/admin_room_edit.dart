@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class AdminEditRoomScreen extends StatefulWidget {
   const AdminEditRoomScreen({super.key});
@@ -13,23 +14,26 @@ class _AdminEditRoomScreenState extends State<AdminEditRoomScreen> {
   final TextEditingController _roomNameController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
+  // Referensi Firestore
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  String? _roomId; // Simpan ID dokumen jika mode Edit
   String _initialRoomName = '';
   String _pageTitle = 'Add Room';
   String _buttonText = 'Add Room';
+  bool _isLoading = false; // Untuk indikator loading
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Ambil argumen dari rute. Argumen ini adalah nama ruangan jika mode Edit.
-    // Pastikan ini hanya dijalankan sekali setelah widget terpasang.
-    if (_initialRoomName.isEmpty &&
-        ModalRoute.of(context)?.settings.arguments != null) {
-      final roomName = ModalRoute.of(context)?.settings.arguments as String?;
+    // Argumen sekarang sebaiknya dikirim dalam bentuk Map agar membawa ID dan Nama
+    final args = ModalRoute.of(context)?.settings.arguments;
 
-      if (roomName != null && roomName.isNotEmpty) {
-        // Mode Edit
-        _initialRoomName = roomName;
-        _roomNameController.text = roomName;
+    if (_initialRoomName.isEmpty && args != null) {
+      if (args is Map<String, dynamic>) {
+        _roomId = args['id']; // ID dari Firestore
+        _initialRoomName = args['nama_room'] ?? '';
+        _roomNameController.text = _initialRoomName;
         _pageTitle = 'Edit Room';
         _buttonText = 'Save Changes';
       }
@@ -42,57 +46,209 @@ class _AdminEditRoomScreenState extends State<AdminEditRoomScreen> {
     super.dispose();
   }
 
-  // Fungsi yang dipanggil saat tombol Add/Save ditekan
-  void _handleSubmit() {
+  // 3. Logika Simpan/Update ke Firestore
+  Future<void> _handleSubmit() async {
     if (_formKey.currentState!.validate()) {
-      final newRoomName = _roomNameController.text.trim();
-      String action;
+      setState(() => _isLoading = true);
 
-      if (_initialRoomName.isNotEmpty) {
-        // Mode Edit
-        action = 'updated';
-        // TODO: Implementasikan logika untuk menyimpan perubahan di database
-        print('Updating room: $_initialRoomName to $newRoomName');
+      final String roomName = _roomNameController.text.trim();
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Room "$newRoomName" successfully $action.'),
-            backgroundColor: Colors.green,
-          ),
-        );
+      try {
+        if (_roomId != null) {
+          // MODE EDIT: Update berdasarkan ID dokumen
+          await _firestore.collection('rooms').doc(_roomId).update({
+            'nama_room': roomName,
+            // 'id_room': _roomId, // Field id_room biasanya sama dengan ID dokumen
+          });
+        } else {
+          // MODE TAMBAH: Tambah dokumen baru
+          // Firestore akan membuat ID otomatis
+          DocumentReference docRef = await _firestore.collection('rooms').add({
+            'nama_room': roomName,
+            'id_room':
+                '', // Akan diupdate setelah ID didapat atau dikelola otomatis
+          });
 
-        // Kembalikan nama ruangan BARU
-        Navigator.pop(context, newRoomName);
-      } else {
-        // Mode Tambah
-        action = 'added';
-        // TODO: Implementasikan logika untuk menambahkan ruangan baru ke database
-        print('Adding new room: $newRoomName');
+          // Opsional: Masukkan ID dokumen ke dalam field id_room
+          await docRef.update({'id_room': docRef.id});
+        }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Room "$newRoomName" successfully $action.'),
-            backgroundColor: Colors.green,
-          ),
-        );
-
-        // Kembalikan nama ruangan BARU
-        Navigator.pop(context, newRoomName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Room "$roomName" successfully saved.'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          Navigator.pop(
+            context,
+            true,
+          ); // Kembali dengan nilai true untuk refresh list
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isLoading = false);
       }
     }
   }
 
-  // Widget Bottom Navigation Bar (Sama untuk semua halaman Admin: Home, Room, Time)
-  Widget _buildBottomNavBar(BuildContext context) {
-    // Navigasi tidak aktif di halaman edit, tapi tetap ditampilkan.
-    final List<String> adminRoutes = const [
-      '/admin-home', // 0
-      '/admin-room', // 1
-      '/admin-time', // 2
-    ];
+  // 4. Logika Hapus dari Firestore
+  Future<void> _deleteRoom() async {
+    if (_roomId == null) return;
 
+    try {
+      setState(() => _isLoading = true);
+      await _firestore.collection('rooms').doc(_roomId).delete();
+
+      if (mounted) {
+        Navigator.pop(context); // Tutup Dialog
+        Navigator.pop(context, 'DELETED'); // Kembali ke halaman list
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Delete failed: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        leading: IconButton(
+          icon: const FaIcon(
+            FontAwesomeIcons.arrowLeft,
+            size: 20,
+            color: Colors.black87,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          _pageTitle,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: _primaryColor,
+            fontSize: 20,
+          ),
+        ),
+        centerTitle: true,
+        actions: [
+          if (_roomId != null)
+            IconButton(
+              icon: const FaIcon(
+                FontAwesomeIcons.solidTrashCan,
+                size: 20,
+                color: Colors.redAccent,
+              ),
+              onPressed: () => _showDeleteConfirmationDialog(),
+            ),
+        ],
+      ),
+      body:
+          _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : SingleChildScrollView(
+                padding: const EdgeInsets.all(24.0),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Which room would you like to ${_roomId != null ? 'edit' : 'add'}?",
+                        style: const TextStyle(
+                          fontSize: 16,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _roomNameController,
+                        decoration: InputDecoration(
+                          hintText: 'e.g. Lab. Multimedia',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10.0),
+                          ),
+                        ),
+                        validator:
+                            (value) =>
+                                (value == null || value.trim().isEmpty)
+                                    ? 'Room name cannot be empty'
+                                    : null,
+                      ),
+                      const SizedBox(height: 30),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: _handleSubmit,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _primaryColor,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: Text(
+                            _buttonText,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      bottomNavigationBar: _buildBottomNavBar(context),
+    );
+  }
+
+  // Dialog Konfirmasi (Disederhanakan)
+  Future<void> _showDeleteConfirmationDialog() async {
+    return showDialog(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Confirm Delete'),
+            content: Text('Are you sure you want to delete $_initialRoomName?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: _deleteRoom,
+                child: const Text(
+                  'Delete',
+                  style: TextStyle(color: Colors.red),
+                ),
+              ),
+            ],
+          ),
+    );
+  }
+
+  // Bottom Navigation Bar (Sama seperti sebelumnya)
+  Widget _buildBottomNavBar(BuildContext context) {
     return BottomNavigationBar(
-      items: const <BottomNavigationBarItem>[
+      items: const [
         BottomNavigationBarItem(
           icon: FaIcon(FontAwesomeIcons.house, size: 20),
           label: 'Home',
@@ -106,187 +262,15 @@ class _AdminEditRoomScreenState extends State<AdminEditRoomScreen> {
           label: 'Time',
         ),
       ],
-      currentIndex: 1, // Tetap menyorot 'Room' karena ini terkait Room
+      currentIndex: 1,
       selectedItemColor: _primaryColor,
-      unselectedItemColor: Colors.grey,
-      showUnselectedLabels: true,
-      type: BottomNavigationBarType.fixed,
       onTap: (index) {
-        // Hanya pindah jika bukan index Room (1)
         if (index != 1) {
-          Navigator.pushReplacementNamed(context, adminRoutes[index]);
+          Navigator.pushReplacementNamed(
+            context,
+            index == 0 ? '/admin-home' : '/admin-time',
+          );
         }
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      // Ketika menekan tombol kembali di AppBar atau tombol fisik/gestur,
-      // kita mengembalikan null, menandakan tidak ada perubahan yang disimpan.
-      onPopInvoked: (didPop) {
-        if (didPop) return;
-        Navigator.pop(context, null);
-      },
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          elevation: 0,
-          leading: IconButton(
-            icon: const FaIcon(
-              FontAwesomeIcons.arrowLeft,
-              size: 20,
-              color: Colors.black87,
-            ),
-            onPressed:
-                () => Navigator.pop(context, null), // Kembali dengan hasil null
-          ),
-          title: Text(
-            _pageTitle,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: _primaryColor,
-              fontSize: 20,
-            ),
-          ),
-          centerTitle: true,
-          // Tombol Plus (+) hanya muncul di halaman AdminRoom, bukan di sini
-          actions: [
-            _initialRoomName
-                    .isNotEmpty // Tampilkan tombol hapus jika mode Edit
-                ? IconButton(
-                  icon: const FaIcon(
-                    FontAwesomeIcons.solidTrashCan,
-                    size: 20,
-                    color: Colors.black87,
-                  ),
-                  onPressed: () {
-                    _showDeleteConfirmationDialog(_initialRoomName);
-                  },
-                )
-                : const SizedBox.shrink(), // Kosong jika mode Add
-          ],
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Which room would you like to ${_initialRoomName.isNotEmpty ? 'edit' : 'add'}?",
-                  style: const TextStyle(fontSize: 16, color: Colors.black87),
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _roomNameController,
-                  decoration: InputDecoration(
-                    hintText: 'e.g. Lab. Multimidia, Ruang Rapat A',
-                    contentPadding: const EdgeInsets.symmetric(
-                      vertical: 10.0,
-                      horizontal: 15.0,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10.0),
-                      borderSide: const BorderSide(
-                        color: Colors.black,
-                        width: 1.0,
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10.0),
-                      borderSide: BorderSide(color: _primaryColor, width: 2.0),
-                    ),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Room name cannot be empty';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 30),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _handleSubmit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _primaryColor,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      elevation: 5,
-                    ),
-                    child: Text(
-                      _buttonText,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        bottomNavigationBar: _buildBottomNavBar(context),
-      ),
-    );
-  }
-
-  // Fungsi untuk menampilkan dialog konfirmasi penghapusan (hanya di mode Edit)
-  Future<void> _showDeleteConfirmationDialog(String roomName) async {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text('Konfirmasi Hapus'),
-          content: SingleChildScrollView(
-            child: ListBody(
-              children: <Widget>[
-                Text('Apakah Anda yakin ingin menghapus ruangan $roomName?'),
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: Text('Batal', style: TextStyle(color: Colors.grey[700])),
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-            TextButton(
-              child: const Text(
-                'Hapus',
-                style: TextStyle(
-                  color: Colors.red,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              onPressed: () {
-                // TODO: Tambahkan logika penghapusan ke database
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Room "$roomName" successfully deleted.'),
-                    backgroundColor: Colors.red,
-                  ),
-                );
-                Navigator.of(dialogContext).pop(); // Tutup dialog
-                Navigator.pop(
-                  context,
-                  'DELETED',
-                ); // Mengembalikan string khusus untuk menandakan penghapusan
-              },
-            ),
-          ],
-        );
       },
     );
   }

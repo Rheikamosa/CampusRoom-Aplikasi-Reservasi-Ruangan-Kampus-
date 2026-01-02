@@ -1,98 +1,288 @@
-// lib/screens/user/user_room_schedule.dart
-
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:intl/intl.dart'; // Diperlukan untuk DateFormat
+import 'package:intl/intl.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
-// Ganti nama kelas menjadi UserRoomScheduleScreen
 class UserRoomScheduleScreen extends StatefulWidget {
   const UserRoomScheduleScreen({super.key});
 
   @override
-  // Ganti nama State menjadi _UserRoomScheduleScreenState
   State<UserRoomScheduleScreen> createState() => _UserRoomScheduleScreenState();
 }
 
-// Ganti nama State menjadi _UserRoomScheduleScreenState
 class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
-  // Warna utama (Biru)
   final Color _primaryColor = const Color(0xFF34699A);
-
-  // State untuk BottomNavigationBar, pastikan indeks 'Schedule' adalah 1
   int _selectedIndex = 1;
 
-  // State untuk input
   DateTime? _selectedDate;
-  String? _selectedRoom;
+  String? _selectedRoomId; // Kita gunakan ID untuk query yang lebih akurat
+  String? _selectedRoomName;
 
-  // Data placeholder untuk dropdown (hanya Ruangan)
-  final List<String> _rooms = [
-    'Lab. IoT',
-    'Lab. Computer',
-    'Lab. Networking',
-    'Lab. Language',
-  ];
-
-  // --- Fungsi Navigasi ---
   void _onItemTapped(int index) {
-    setState(() {
-      _selectedIndex = index;
-    });
-
-    // Logika Navigasi:
-    switch (index) {
-      case 0:
-        Navigator.pushReplacementNamed(context, '/home');
-        break;
-      case 1:
-        // Sudah di halaman Schedule
-        break;
-      case 2:
-        Navigator.pushReplacementNamed(context, '/booking');
-        break;
-      // TODO: Tambahkan case 3 (/history) dan case 4 (/support)
-    }
+    if (index == _selectedIndex) return;
+    final routes = ['/home', '/schedule', '/booking', '/history', '/support'];
+    Navigator.pushReplacementNamed(context, routes[index]);
   }
 
-  // --- Fungsi Date Picker (Kalender) ---
   Future<void> _selectDate() async {
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate ?? DateTime.now(),
-      firstDate: DateTime.now(),
+      firstDate: DateTime.now().subtract(const Duration(days: 30)),
       lastDate: DateTime(2030),
       builder: (context, child) {
         return Theme(
           data: ThemeData.light().copyWith(
-            colorScheme: ColorScheme.light(
-              primary: _primaryColor,
-              onPrimary: Colors.white,
-              onSurface: Colors.black,
-            ),
+            colorScheme: ColorScheme.light(primary: _primaryColor),
           ),
           child: child!,
         );
       },
     );
-    if (picked != null && picked != _selectedDate) {
-      setState(() {
-        _selectedDate = picked;
-      });
+    if (picked != null) {
+      setState(() => _selectedDate = picked);
     }
   }
 
-  // Helper Widget untuk Baris Input (digunakan untuk Date, Room)
+  Widget _buildScheduleResults() {
+    if (_selectedDate == null || _selectedRoomId == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 40),
+          child: Text(
+            "Select a date and room to view the schedule.",
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey),
+          ),
+        ),
+      );
+    }
+
+    String formattedSearchDate = DateFormat(
+      'yyyy-MM-dd',
+    ).format(_selectedDate!);
+
+    return StreamBuilder<QuerySnapshot>(
+      stream:
+          FirebaseFirestore.instance
+              .collection('bookings')
+              .where('id_room', isEqualTo: _selectedRoomId)
+              .where('tgl_booking', isEqualTo: formattedSearchDate)
+              .where('status', isEqualTo: 'active')
+              .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+          return Center(
+            child: Column(
+              children: [
+                const SizedBox(height: 40),
+                FaIcon(
+                  FontAwesomeIcons.calendarCheck,
+                  size: 64,
+                  color: Colors.grey.shade300,
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  "There are no bookings. \nThis room is available!",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey, fontSize: 16),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return ListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: snapshot.data!.docs.length,
+          itemBuilder: (context, index) {
+            var data =
+                snapshot.data!.docs[index].data() as Map<String, dynamic>;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: Colors.grey.shade200),
+              ),
+              elevation: 0,
+              color: Colors.white,
+              child: ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: _primaryColor.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: FaIcon(
+                    FontAwesomeIcons.clock,
+                    color: _primaryColor,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  data['display_time'] ?? "Waktu tidak set",
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  "Booked by: ${data['username'] ?? '-'}\nCourse: ${data['course'] ?? '-'}",
+                ),
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade100,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    "Booked",
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.orange,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String dateText =
+        _selectedDate == null
+            ? "Select Date"
+            : DateFormat('dd MMM yyyy').format(_selectedDate!);
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        title: Text(
+          "Room Schedule",
+          style: TextStyle(fontWeight: FontWeight.bold, color: _primaryColor),
+        ),
+        centerTitle: true,
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              "Make sure the room is available before booking!",
+              style: TextStyle(
+                fontSize: 16,
+                color: Colors.black87,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 25),
+
+            // Bagian Filter
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                children: [
+                  _buildInputRow(
+                    label: "Date",
+                    inputWidget: _buildTapInput(
+                      displayValue: dateText,
+                      onTap: _selectDate,
+                    ),
+                  ),
+                  _buildInputRow(
+                    label: "Room",
+                    inputWidget: StreamBuilder<QuerySnapshot>(
+                      stream:
+                          FirebaseFirestore.instance
+                              .collection('rooms')
+                              .snapshots(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData)
+                          return const LinearProgressIndicator();
+
+                        return _buildDropdownInput(
+                          hint: "Select Room",
+                          items:
+                              snapshot.data!.docs.map((doc) {
+                                final data = doc.data() as Map<String, dynamic>;
+                                return {
+                                  'id': doc.id,
+                                  'name': data['nama_room'] ?? 'Unnamed',
+                                };
+                              }).toList(),
+                          selectedValue: _selectedRoomId,
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedRoomId = val;
+                              _selectedRoomName =
+                                  snapshot.data!.docs.firstWhere(
+                                    (d) => d.id == val,
+                                  )['nama_room'];
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 30),
+
+            Row(
+              children: [
+                FaIcon(
+                  FontAwesomeIcons.listCheck,
+                  size: 18,
+                  color: _primaryColor,
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  "Schedule Results:",
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 15),
+
+            _buildScheduleResults(),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _buildBottomNav(),
+    );
+  }
+
+  // --- Helpers (Styling Sama Dengan Booking Screen) ---
+
   Widget _buildInputRow({required String label, required Widget inputWidget}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10.0),
+      padding: const EdgeInsets.symmetric(vertical: 8.0),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           SizedBox(
-            width: 70, // Lebar tetap untuk label
+            width: 80,
             child: Text(
               "$label : ",
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ),
           Expanded(child: inputWidget),
@@ -101,31 +291,35 @@ class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
     );
   }
 
-  // Helper Widget untuk Input Dropdown (Room)
   Widget _buildDropdownInput({
     required String hint,
-    required List<String> items,
+    required List<Map<String, dynamic>> items,
     required String? selectedValue,
     required ValueChanged<String?> onChanged,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        border: Border.all(color: Colors.grey.shade400),
         borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey.shade400),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
           value: selectedValue,
-          hint: Text(hint, style: const TextStyle(color: Colors.grey)),
+          hint: Text(
+            hint,
+            style: const TextStyle(color: Colors.grey, fontSize: 14),
+          ),
           isExpanded: true,
-          icon: const FaIcon(FontAwesomeIcons.chevronDown, size: 16),
-          iconEnabledColor: Colors.black87,
+          icon: const FaIcon(FontAwesomeIcons.chevronDown, size: 14),
           items:
-              items.map<DropdownMenuItem<String>>((String value) {
+              items.map((item) {
                 return DropdownMenuItem<String>(
-                  value: value,
-                  child: Text(value),
+                  value: item['id'],
+                  child: Text(
+                    item['name'],
+                    style: const TextStyle(fontSize: 14),
+                  ),
                 );
               }).toList(),
           onChanged: onChanged,
@@ -134,7 +328,6 @@ class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
     );
   }
 
-  // Helper Widget untuk Input Tanggal
   Widget _buildTapInput({
     required String displayValue,
     required VoidCallback onTap,
@@ -144,8 +337,8 @@ class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.shade400),
           borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey.shade400),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -153,17 +346,17 @@ class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
             Text(
               displayValue,
               style: TextStyle(
-                fontSize: 16,
+                fontSize: 14,
                 color:
-                    (displayValue == "Find your date")
+                    displayValue.contains("Search")
                         ? Colors.grey
                         : Colors.black87,
               ),
             ),
             const FaIcon(
-              FontAwesomeIcons.chevronDown,
-              size: 16,
-              color: Colors.black87,
+              FontAwesomeIcons.calendarDays,
+              size: 14,
+              color: Colors.grey,
             ),
           ],
         ),
@@ -171,118 +364,36 @@ class _UserRoomScheduleScreenState extends State<UserRoomScheduleScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    // Format tanggal yang dipilih (misalnya: 27 Oct 2025)
-    String dateText =
-        _selectedDate == null
-            ? "Find your date"
-            : DateFormat('dd MMM yyyy').format(_selectedDate!);
-
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        title: Text(
-          "Room Schedule", // Judul Schedule
-          style: TextStyle(fontWeight: FontWeight.bold, color: _primaryColor),
+  Widget _buildBottomNav() {
+    return BottomNavigationBar(
+      type: BottomNavigationBarType.fixed,
+      currentIndex: _selectedIndex,
+      selectedItemColor: _primaryColor,
+      unselectedItemColor: Colors.grey,
+      showUnselectedLabels: true,
+      onTap: _onItemTapped,
+      items: const [
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.house, size: 20),
+          label: 'Home',
         ),
-        centerTitle: true,
-      ),
-
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 10.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              "Easily check which rooms are free before you book!",
-              style: TextStyle(
-                fontSize: 16,
-                color: Colors.black87,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 30),
-
-            // --- FILTER INPUTS ---
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey.shade300),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                children: [
-                  // Input Tanggal
-                  _buildInputRow(
-                    label: "Date",
-                    inputWidget: _buildTapInput(
-                      displayValue: dateText,
-                      onTap: _selectDate,
-                    ),
-                  ),
-
-                  // Input Ruangan
-                  _buildInputRow(
-                    label: "Room",
-                    inputWidget: _buildDropdownInput(
-                      hint: "Find your room",
-                      items: _rooms,
-                      selectedValue: _selectedRoom,
-                      onChanged: (String? newValue) {
-                        setState(() {
-                          _selectedRoom = newValue;
-                        });
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-
-            const Center(
-              child: Text(
-                "The room schedule will show up here after you make a selection.",
-              ),
-            ),
-          ],
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.calendarDay, size: 20),
+          label: 'Schedule',
         ),
-      ),
-
-      // Bottom Navigation Bar
-      bottomNavigationBar: BottomNavigationBar(
-        items: const <BottomNavigationBarItem>[
-          BottomNavigationBarItem(
-            icon: FaIcon(FontAwesomeIcons.house, size: 20),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
-            icon: FaIcon(FontAwesomeIcons.calendarDay, size: 20),
-            label: 'Schedule',
-          ),
-          BottomNavigationBarItem(
-            icon: FaIcon(FontAwesomeIcons.clipboardList, size: 20),
-            label: 'Booking',
-          ),
-          BottomNavigationBarItem(
-            icon: FaIcon(FontAwesomeIcons.clockRotateLeft, size: 20),
-            label: 'History',
-          ),
-          BottomNavigationBarItem(
-            icon: FaIcon(FontAwesomeIcons.headset, size: 20),
-            label: 'Support',
-          ),
-        ],
-        currentIndex: _selectedIndex,
-        selectedItemColor: _primaryColor,
-        unselectedItemColor: Colors.grey,
-        showUnselectedLabels: true,
-        type: BottomNavigationBarType.fixed,
-        onTap: _onItemTapped,
-      ),
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.clipboardList, size: 20),
+          label: 'Booking',
+        ),
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.clockRotateLeft, size: 20),
+          label: 'History',
+        ),
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.headset, size: 20),
+          label: 'Support',
+        ),
+      ],
     );
   }
 }

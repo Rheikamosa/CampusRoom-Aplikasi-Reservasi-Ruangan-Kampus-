@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:cloud_firestore/cloud_firestore.dart'; // 1. Import Firestore
 
 class AdminEditTimeScreen extends StatefulWidget {
   const AdminEditTimeScreen({super.key});
@@ -14,27 +15,28 @@ class _AdminEditTimeScreenState extends State<AdminEditTimeScreen> {
   final TextEditingController _endTimeController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
+  // 2. Referensi Firestore
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  String? _timeId; // Untuk mode edit
   String _initialTimeSlot = '';
   String _pageTitle = 'Add Time Slot';
   String _buttonText = 'Add Time Slot';
+  bool _isLoading = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Ambil argumen dari rute. Argumen ini adalah slot waktu jika mode Edit.
-    if (_initialTimeSlot.isEmpty &&
-        ModalRoute.of(context)?.settings.arguments != null) {
-      final timeSlot = ModalRoute.of(context)?.settings.arguments as String?;
+    final args = ModalRoute.of(context)?.settings.arguments;
 
-      if (timeSlot != null && timeSlot.isNotEmpty) {
+    if (_initialTimeSlot.isEmpty && args != null) {
+      if (args is Map<String, dynamic>) {
         // Mode Edit
-        _initialTimeSlot = timeSlot;
-        // Format slot waktu yang disimpan (24-jam) harus dipisahkan
-        final parts = timeSlot.split(' - ');
-        if (parts.length == 2) {
-          _startTimeController.text = parts[0];
-          _endTimeController.text = parts[1];
-        }
+        _timeId = args['id'];
+        _startTimeController.text = args['start_str'] ?? '';
+        _endTimeController.text = args['end_str'] ?? '';
+        _initialTimeSlot =
+            "${_startTimeController.text} - ${_endTimeController.text}";
         _pageTitle = 'Edit Time Slot';
         _buttonText = 'Save Changes';
       }
@@ -48,90 +50,208 @@ class _AdminEditTimeScreenState extends State<AdminEditTimeScreen> {
     super.dispose();
   }
 
-  // Fungsi utilitas untuk memilih waktu
+  // Helper untuk mengubah string HH:MM menjadi Timestamp (menggunakan tanggal hari ini)
+  Timestamp _stringToTimestamp(String timeString) {
+    final now = DateTime.now();
+    final parts = timeString.split(':');
+    final dateTime = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+    );
+    return Timestamp.fromDate(dateTime);
+  }
+
   Future<void> _selectTime(TextEditingController controller) async {
     final TimeOfDay? pickedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.now(),
-      // >>> BAGIAN INI YANG DIPERBARUI: Memaksa UI TimePicker menjadi 24 jam <<<
       builder: (context, child) {
         return MediaQuery(
-          // Menyalin data MediaQuery yang ada, tapi memaksa format 24 jam untuk TimePicker
           data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
           child: child!,
         );
       },
-      // showTimePicker di sini tetap mengikuti locale, tapi kita paksa hasilnya 24 jam
     );
 
     if (pickedTime != null) {
-      // Menggunakan MaterialLocalizations untuk format 24 jam (HH:MM)
-      final localizations = MaterialLocalizations.of(context);
-      final formattedTime = localizations.formatTimeOfDay(
-        pickedTime,
-        alwaysUse24HourFormat:
-            true, // Memaksa output menjadi 24 jam (misal 13:45)
-      );
-
-      // Hasil yang dimasukkan ke controller pasti berformat HH:MM
-      controller.text = formattedTime;
+      // Format manual agar selalu 2 digit (HH:MM)
+      final String hours = pickedTime.hour.toString().padLeft(2, '0');
+      final String minutes = pickedTime.minute.toString().padLeft(2, '0');
+      controller.text = '$hours:$minutes';
     }
   }
 
-  // Fungsi yang dipanggil saat tombol Add/Save ditekan
-  void _handleSubmit() {
+  // 3. Logika Submit ke Firestore
+  Future<void> _handleSubmit() async {
     if (_formKey.currentState!.validate()) {
-      // Karena formatnya HH:MM, tidak perlu trim spasi
-      final startTime = _startTimeController.text;
-      final endTime = _endTimeController.text;
-      final newTimeSlot = '$startTime - $endTime';
-      String action;
+      setState(() => _isLoading = true);
 
-      if (_initialTimeSlot.isNotEmpty) {
-        // Mode Edit
-        action = 'updated';
-        // TODO: Implementasikan logika untuk menyimpan perubahan di database
-        print('Updating time slot: $_initialTimeSlot to $newTimeSlot');
+      try {
+        final startTimeTs = _stringToTimestamp(_startTimeController.text);
+        final endTimeTs = _stringToTimestamp(_endTimeController.text);
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Time Slot "$newTimeSlot" successfully $action.'),
-            backgroundColor: Colors.green,
-          ),
-        );
+        // Validasi logika: Waktu selesai tidak boleh sebelum waktu mulai
+        if (endTimeTs.seconds <= startTimeTs.seconds) {
+          throw 'End time must be after start time';
+        }
 
-        // Kembalikan slot waktu BARU
-        Navigator.pop(context, newTimeSlot);
-      } else {
-        // Mode Tambah
-        action = 'added';
-        // TODO: Implementasikan logika untuk menambahkan slot waktu baru ke database
-        print('Adding new time slot: $newTimeSlot');
+        final data = {
+          'waktu_mulai': startTimeTs,
+          'waktu_selesai': endTimeTs,
+          // id_time akan diisi di bawah
+        };
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Time Slot "$newTimeSlot" successfully $action.'),
-            backgroundColor: Colors.green,
-          ),
-        );
+        if (_timeId != null) {
+          // UPDATE
+          await _firestore.collection('times').doc(_timeId).update(data);
+        } else {
+          // ADD
+          DocumentReference docRef = await _firestore
+              .collection('times')
+              .add(data);
+          await docRef.update({'id_time': docRef.id});
+        }
 
-        // Kembalikan slot waktu BARU
-        Navigator.pop(context, newTimeSlot);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Time Slot saved successfully'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          Navigator.pop(context, true);
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isLoading = false);
       }
     }
   }
 
-  // Widget Bottom Navigation Bar (Sama untuk semua halaman Admin)
-  Widget _buildBottomNavBar(BuildContext context) {
-    // Navigasi tidak aktif di halaman edit, tapi tetap ditampilkan.
-    final List<String> adminRoutes = const [
-      '/admin-home', // 0
-      '/admin-room', // 1
-      '/admin-time', // 2
-    ];
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        leading: IconButton(
+          icon: const FaIcon(
+            FontAwesomeIcons.arrowLeft,
+            size: 20,
+            color: Colors.black87,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          _pageTitle,
+          style: TextStyle(fontWeight: FontWeight.bold, color: _primaryColor),
+        ),
+        centerTitle: true,
+      ),
+      body:
+          _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : SingleChildScrollView(
+                padding: const EdgeInsets.all(24.0),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Set the start and end time (24-hour format).",
+                        style: TextStyle(fontSize: 16),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTimeInputField(
+                              _startTimeController,
+                              'Start Time',
+                              '08:00',
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: _buildTimeInputField(
+                              _endTimeController,
+                              'End Time',
+                              '14:30',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 30),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: _handleSubmit,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _primaryColor,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: Text(
+                            _buttonText,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      bottomNavigationBar: _buildBottomNavBar(context),
+    );
+  }
 
+  Widget _buildTimeInputField(
+    TextEditingController controller,
+    String label,
+    String hint,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 5),
+        TextFormField(
+          controller: controller,
+          readOnly: true,
+          onTap: () => _selectTime(controller),
+          decoration: InputDecoration(
+            hintText: hint,
+            suffixIcon: const Icon(Icons.access_time),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10.0),
+            ),
+          ),
+          validator:
+              (value) =>
+                  (value == null || value.isEmpty) ? 'Select $label' : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBottomNavBar(BuildContext context) {
     return BottomNavigationBar(
-      items: const <BottomNavigationBarItem>[
+      items: const [
         BottomNavigationBarItem(
           icon: FaIcon(FontAwesomeIcons.house, size: 20),
           label: 'Home',
@@ -145,166 +265,16 @@ class _AdminEditTimeScreenState extends State<AdminEditTimeScreen> {
           label: 'Time',
         ),
       ],
-      currentIndex: 2, // Tetap menyorot 'Time' karena ini terkait Time
+      currentIndex: 2,
       selectedItemColor: _primaryColor,
-      unselectedItemColor: Colors.grey,
-      showUnselectedLabels: true,
-      type: BottomNavigationBarType.fixed,
       onTap: (index) {
-        // Hanya pindah jika bukan index Time (2)
         if (index != 2) {
-          Navigator.pushReplacementNamed(context, adminRoutes[index]);
+          Navigator.pushReplacementNamed(
+            context,
+            index == 0 ? '/admin-home' : '/admin-room',
+          );
         }
       },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      onPopInvoked: (didPop) {
-        if (didPop) return;
-        Navigator.pop(
-          context,
-          null,
-        ); // Kembali dengan hasil null jika tombol kembali ditekan
-      },
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          backgroundColor: Colors.white,
-          elevation: 0,
-          leading: IconButton(
-            icon: const FaIcon(
-              FontAwesomeIcons.arrowLeft,
-              size: 20,
-              color: Colors.black87,
-            ),
-            onPressed:
-                () => Navigator.pop(context, null), // Kembali dengan hasil null
-          ),
-          title: Text(
-            _pageTitle,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: _primaryColor,
-              fontSize: 20,
-            ),
-          ),
-          centerTitle: true,
-          actions: const [SizedBox(width: 50)],
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "Set the start and end time for the slot you want to ${_initialTimeSlot.isNotEmpty ? 'edit' : 'add'} (24-hour format, e.g., 13:40).",
-                  style: const TextStyle(fontSize: 16, color: Colors.black87),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildTimeInputField(
-                        _startTimeController,
-                        'Start Time',
-                        '08:00',
-                      ),
-                    ),
-                    const SizedBox(width: 20),
-                    Expanded(
-                      child: _buildTimeInputField(
-                        _endTimeController,
-                        'End Time',
-                        '14:30',
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 30),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _handleSubmit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _primaryColor,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      elevation: 5,
-                    ),
-                    child: Text(
-                      _buttonText,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        bottomNavigationBar: _buildBottomNavBar(context),
-      ),
-    );
-  }
-
-  // Widget untuk input waktu yang bisa diklik
-  Widget _buildTimeInputField(
-    TextEditingController controller,
-    String label,
-    String hint,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-        ),
-        const SizedBox(height: 5),
-        TextFormField(
-          controller: controller,
-          readOnly: true, // Membuat field hanya bisa diisi dari TimePicker
-          onTap: () => _selectTime(controller),
-          decoration: InputDecoration(
-            hintText: hint,
-            suffixIcon: const Icon(Icons.access_time),
-            contentPadding: const EdgeInsets.symmetric(
-              vertical: 10.0,
-              horizontal: 15.0,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10.0),
-              borderSide: const BorderSide(color: Colors.black, width: 1.0),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10.0),
-              borderSide: BorderSide(color: _primaryColor, width: 2.0),
-            ),
-          ),
-          validator: (value) {
-            if (value == null || value.isEmpty) {
-              return 'Select $label';
-            }
-            // >>> REGEX UNTUK 24 JAM (HH:MM) <<<
-            // Memastikan formatnya selalu 2 digit jam, titik dua, 2 digit menit.
-            if (!RegExp(r'^\d{2}:\d{2}$').hasMatch(value)) {
-              // Pesan ini tidak akan muncul selama _selectTime() berfungsi dengan benar
-              return 'Invalid format. Use HH:MM.';
-            }
-            return null;
-          },
-        ),
-      ],
     );
   }
 }

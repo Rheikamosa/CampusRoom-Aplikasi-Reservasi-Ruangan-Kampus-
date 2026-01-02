@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart'; // Tambahkan intl di pubspec.yaml untuk format jam
 
 class AdminTimeScreen extends StatefulWidget {
   const AdminTimeScreen({super.key});
@@ -11,38 +13,51 @@ class AdminTimeScreen extends StatefulWidget {
 class _AdminTimeScreenState extends State<AdminTimeScreen> {
   final Color _primaryColor = const Color(0xFF34699A);
 
-  // Data mock untuk daftar slot waktu (Format: HH:MM - HH:MM)
-  final List<String> _times = [
-    '08:00 - 09:40',
-    '10:00 - 11:40',
-    '13:00 - 14:40',
-    '15:00 - 16:40',
-  ];
+  // Referensi koleksi Firestore
+  final CollectionReference _timesRef = FirebaseFirestore.instance.collection(
+    'times',
+  );
 
-  // Fungsi untuk menampilkan dialog konfirmasi penghapusan
-  Future<void> _showDeleteConfirmationDialog(String timeSlot) async {
+  // Fungsi untuk memformat Timestamp ke String HH:mm
+  String _formatTimestamp(Timestamp timestamp) {
+    return DateFormat('HH:mm').format(timestamp.toDate());
+  }
+
+  // Fungsi untuk menghapus data dari Firestore
+  Future<void> _deleteTimeFromFirestore(String docId) async {
+    try {
+      await _timesRef.doc(docId).delete();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Time slot successfully deleted.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint("Error deleting: $e");
+    }
+  }
+
+  Future<void> _showDeleteConfirmationDialog(
+    String docId,
+    String displayTime,
+  ) async {
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           title: const Text('Confirmation to Delete'),
-          content: SingleChildScrollView(
-            child: ListBody(
-              children: <Widget>[
-                Text('Are you sure to delete time $timeSlot?'),
-              ],
-            ),
-          ),
+          content: Text('Are you sure to delete time $displayTime?'),
           actions: <Widget>[
             TextButton(
               child: Text('Cancel', style: TextStyle(color: Colors.grey[700])),
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-              },
+              onPressed: () => Navigator.of(dialogContext).pop(),
             ),
             TextButton(
-              child: Text(
+              child: const Text(
                 'Delete',
                 style: TextStyle(
                   color: Colors.red,
@@ -50,11 +65,8 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
                 ),
               ),
               onPressed: () {
-                setState(() {
-                  _times.remove(timeSlot);
-                });
+                _deleteTimeFromFirestore(docId);
                 Navigator.of(dialogContext).pop();
-                // TODO: Tambahkan logika penghapusan ke database
               },
             ),
           ],
@@ -63,41 +75,11 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
     );
   }
 
-  // Fungsi untuk navigasi ke halaman edit/add dan menangani hasilnya (sama seperti AdminRoom)
-  Future<void> _navigateAndHandleResult({String? initialTimeSlot}) async {
-    final result = await Navigator.pushNamed(
-      context,
-      '/admin-time-edit',
-      arguments: initialTimeSlot,
-    );
+  Widget _buildTimeItem(String docId, Timestamp startTs, Timestamp endTs) {
+    final String startStr = _formatTimestamp(startTs);
+    final String endStr = _formatTimestamp(endTs);
+    final String displayTime = "$startStr - $endStr";
 
-    if (result != null && result is String) {
-      final newTimeSlot = result;
-
-      setState(() {
-        if (newTimeSlot == 'DELETED') {
-          // Logika penghapusan di _showDeleteConfirmationDialog sudah menangani state
-          return;
-        } else if (initialTimeSlot == null) {
-          // Mode ADD: Tambahkan slot waktu baru
-          if (!_times.contains(newTimeSlot)) {
-            _times.add(newTimeSlot);
-            _times.sort(); // Sortir agar daftar terurut
-          }
-        } else {
-          // Mode EDIT: Ganti slot waktu lama dengan yang baru
-          final index = _times.indexOf(initialTimeSlot);
-          if (index != -1) {
-            _times[index] = newTimeSlot;
-            _times.sort(); // Sortir setelah perubahan
-          }
-        }
-      });
-    }
-  }
-
-  // Widget untuk setiap item slot waktu
-  Widget _buildTimeItem(String timeSlot) {
     return Container(
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
@@ -118,7 +100,7 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
         children: [
           Expanded(
             child: Text(
-              timeSlot,
+              displayTime,
               style: const TextStyle(fontSize: 16, color: Colors.black87),
             ),
           ),
@@ -131,8 +113,16 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
                   color: Colors.black,
                 ),
                 onPressed: () {
-                  // Navigasi ke halaman edit slot waktu (mode Edit)
-                  _navigateAndHandleResult(initialTimeSlot: timeSlot);
+                  // Kirim data ke halaman edit
+                  Navigator.pushNamed(
+                    context,
+                    '/admin-time-edit',
+                    arguments: {
+                      'id': docId,
+                      'start_str': startStr,
+                      'end_str': endStr,
+                    },
+                  );
                 },
               ),
               IconButton(
@@ -141,57 +131,14 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
                   size: 18,
                   color: Colors.black,
                 ),
-                onPressed: () {
-                  _showDeleteConfirmationDialog(timeSlot);
-                },
+                onPressed:
+                    () => _showDeleteConfirmationDialog(docId, displayTime),
               ),
             ],
           ),
         ],
       ),
     );
-  }
-
-  // Widget Bottom Navigation Bar (Sama untuk semua halaman Admin)
-  Widget _buildBottomNavBar(BuildContext context, int selectedIndex) {
-    final List<String> adminRoutes = const [
-      '/admin-home', // 0
-      '/admin-room', // 1
-      '/admin-time', // 2
-    ];
-
-    return BottomNavigationBar(
-      items: const <BottomNavigationBarItem>[
-        BottomNavigationBarItem(
-          icon: FaIcon(FontAwesomeIcons.house, size: 20),
-          label: 'Home',
-        ),
-        BottomNavigationBarItem(
-          icon: FaIcon(FontAwesomeIcons.doorOpen, size: 20),
-          label: 'Room',
-        ),
-        BottomNavigationBarItem(
-          icon: FaIcon(FontAwesomeIcons.clock, size: 20),
-          label: 'Time',
-        ),
-      ],
-      currentIndex: selectedIndex, // Time adalah index 2
-      selectedItemColor: _primaryColor,
-      unselectedItemColor: Colors.grey,
-      showUnselectedLabels: true,
-      type: BottomNavigationBarType.fixed,
-      onTap: (index) {
-        if (index != selectedIndex) {
-          Navigator.pushReplacementNamed(context, adminRoutes[index]);
-        }
-      },
-    );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _times.sort(); // Pastikan data mock terurut saat inisialisasi
   }
 
   @override
@@ -207,7 +154,9 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
             size: 20,
             color: Colors.black87,
           ),
-          onPressed: () => Navigator.pop(context),
+          // FIX: Navigasi ke admin-home
+          onPressed:
+              () => Navigator.pushReplacementNamed(context, '/admin-home'),
         ),
         title: Text(
           "Time Slot",
@@ -225,31 +174,77 @@ class _AdminTimeScreenState extends State<AdminTimeScreen> {
               size: 20,
               color: Colors.black87,
             ),
-            onPressed: () {
-              // Navigasi ke AdminEditTimeScreen (mode Tambah)
-              _navigateAndHandleResult();
-            },
+            onPressed: () => Navigator.pushNamed(context, '/admin-time-edit'),
           ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child:
-            _times.isEmpty
-                ? Center(
-                  child: Text(
-                    "No time slots added yet.",
-                    style: TextStyle(fontSize: 16, color: Colors.grey[600]),
-                  ),
-                )
-                : ListView.builder(
-                  itemCount: _times.length,
-                  itemBuilder: (context, index) {
-                    return _buildTimeItem(_times[index]);
-                  },
-                ),
+      body: StreamBuilder<QuerySnapshot>(
+        // Mengurutkan berdasarkan waktu mulai agar rapi di list
+        stream: _timesRef.orderBy('waktu_mulai').snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+            return Center(
+              child: Text(
+                "No time slots added yet.",
+                style: TextStyle(fontSize: 16, color: Colors.grey[600]),
+              ),
+            );
+          }
+
+          return ListView.builder(
+            padding: const EdgeInsets.all(24.0),
+            itemCount: snapshot.data!.docs.length,
+            itemBuilder: (context, index) {
+              var doc = snapshot.data!.docs[index];
+              return _buildTimeItem(
+                doc.id,
+                doc['waktu_mulai'] as Timestamp,
+                doc['waktu_selesai'] as Timestamp,
+              );
+            },
+          );
+        },
       ),
       bottomNavigationBar: _buildBottomNavBar(context, 2),
+    );
+  }
+
+  Widget _buildBottomNavBar(BuildContext context, int selectedIndex) {
+    final List<String> adminRoutes = const [
+      '/admin-home',
+      '/admin-room',
+      '/admin-time',
+    ];
+
+    return BottomNavigationBar(
+      items: const [
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.house, size: 20),
+          label: 'Home',
+        ),
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.doorOpen, size: 20),
+          label: 'Room',
+        ),
+        BottomNavigationBarItem(
+          icon: FaIcon(FontAwesomeIcons.clock, size: 20),
+          label: 'Time',
+        ),
+      ],
+      currentIndex: selectedIndex,
+      selectedItemColor: _primaryColor,
+      unselectedItemColor: Colors.grey,
+      showUnselectedLabels: true,
+      type: BottomNavigationBarType.fixed,
+      onTap: (index) {
+        if (index != selectedIndex) {
+          Navigator.pushReplacementNamed(context, adminRoutes[index]);
+        }
+      },
     );
   }
 }

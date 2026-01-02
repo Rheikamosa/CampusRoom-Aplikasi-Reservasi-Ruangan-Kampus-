@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -9,79 +11,56 @@ class UserHomeScreen extends StatefulWidget {
 }
 
 class _UserHomeScreenState extends State<UserHomeScreen> {
-  // Warna utama (Biru) yang sama dengan aplikasi
   final Color _primaryColor = const Color(0xFF34699A);
-
-  // State untuk BottomNavigationBar (Home adalah index 0)
   int _selectedIndex = 0;
 
-  // Nama pengguna yang akan ditampilkan (contoh statis)
-  final String _userName = "Rheika";
-
-  // Path ke gambar ilustrasi (Asumsi ini adalah aset lokal)
   final String _illustrationPath = 'assets/images/classroom.png';
 
-  // Daftar rute yang konsisten untuk Bottom Navigation Bar
   final List<String> _userRoutes = const [
-    '/home', // 0
-    '/schedule', // 1
-    '/booking', // 2
-    '/history', // 3
-    '/support', // 4
+    '/home',
+    '/schedule',
+    '/booking',
+    '/history',
+    '/support',
   ];
 
-  // Data untuk tombol kotak (Grid Buttons)
-  // Rute sudah disesuaikan agar konsisten
   final List<Map<String, dynamic>> _menuItems = [
     {
       'title': 'Room Schedule',
       'icon': FontAwesomeIcons.calendarDay,
-      'route': '/schedule', // Rute konsisten
+      'route': '/schedule',
     },
     {
       'title': 'Book a Room',
       'icon': FontAwesomeIcons.clipboardList,
-      'route': '/booking', // Rute konsisten
+      'route': '/booking',
     },
     {
       'title': 'Booking History',
       'icon': FontAwesomeIcons.clockRotateLeft,
-      'route': '/history', // Rute konsisten
+      'route': '/history',
     },
-    {
-      'title': 'Support',
-      'icon': FontAwesomeIcons.headset,
-      'route': '/support', // Rute konsisten
-    },
+    {'title': 'Support', 'icon': FontAwesomeIcons.headset, 'route': '/support'},
   ];
 
   void _onItemTapped(int index) {
-    // Hanya lakukan navigasi jika tidak di halaman yang sama (Home)
     if (index != _selectedIndex) {
-      // Update state untuk visual BottomNavigationBar
       setState(() {
         _selectedIndex = index;
       });
-      // Gunakan pushReplacementNamed untuk navigasi antar Bottom Nav
       Navigator.pushReplacementNamed(context, _userRoutes[index]);
     }
   }
 
-  // Widget untuk membuat tombol menu kotak
   Widget _buildGridButton(String title, IconData icon, String route) {
     return Card(
       elevation: 3,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
       child: InkWell(
-        onTap: () {
-          // Navigasi ke rute yang sesuai
-          Navigator.pushNamed(context, route);
-        },
+        onTap: () => Navigator.pushNamed(context, route),
         child: Container(
           decoration: BoxDecoration(
-            color: const Color(
-              0xFFE5EEF5,
-            ), // Warna background card (Light Blue/Grey)
+            color: const Color(0xFFE5EEF5),
             borderRadius: BorderRadius.circular(15),
           ),
           padding: const EdgeInsets.all(16),
@@ -96,7 +75,6 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w500,
-                  color: Colors.black87,
                 ),
               ),
             ],
@@ -108,8 +86,10 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Menghitung lebar yang tersedia untuk gambar
     double imageWidth = MediaQuery.of(context).size.width * 0.25;
+
+    // Mengambil user yang sedang aktif login
+    final User? currentUser = FirebaseAuth.instance.currentUser;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -126,11 +106,8 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
             FontAwesomeIcons.solidUser,
             color: Colors.black87,
             size: 20,
-          ), // Icon Profil
-          onPressed: () {
-            // Navigasi ke halaman profil
-            Navigator.pushNamed(context, '/profile');
-          },
+          ),
+          onPressed: () => Navigator.pushNamed(context, '/profile'),
         ),
         actions: [
           IconButton(
@@ -138,34 +115,49 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
               FontAwesomeIcons.solidBell,
               color: Colors.black87,
               size: 20,
-            ), // Icon Notifikasi
-            onPressed: () {
-              Navigator.pushNamed(context, '/notif');
-            },
+            ),
+            onPressed: () => Navigator.pushNamed(context, '/notif'),
           ),
         ],
       ),
-
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 10.0),
         children: [
-          // Bagian Sapaan (Greeting)
-          Text(
-            "Hi $_userName!",
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-              color: _primaryColor,
-            ),
+          // Sapaan dinamis mengambil data dari Firestore
+          FutureBuilder<DocumentSnapshot>(
+            future:
+                FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(currentUser?.uid)
+                    .get(),
+            builder: (context, snapshot) {
+              String nameToShow = "User"; // Default jika data belum tersedia
+
+              if (snapshot.hasData && snapshot.data!.exists) {
+                // Mengambil field 'username' sesuai data saat registrasi
+                nameToShow = snapshot.data!.get('username') ?? "User";
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Hi $nameToShow!",
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: _primaryColor,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 5),
-          const Text(
-            "Good morning",
-            style: TextStyle(fontSize: 16, color: Colors.grey),
-          ),
+
           const SizedBox(height: 22),
 
-          // Bagian Welcome Card (Informational Card)
+          // Kartu Selamat Datang
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -192,7 +184,7 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
-                          color: _primaryColor, // Warna utama
+                          color: _primaryColor,
                         ),
                       ),
                       const SizedBox(height: 5),
@@ -207,21 +199,27 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
                     ],
                   ),
                 ),
-                // ILUSTRASI GAMBAR CLASSROOM.PNG DI SINI
                 SizedBox(
-                  width: imageWidth, // Ukuran lebar yang responsif
-                  height: imageWidth * 0.9, // Proporsi tinggi disesuaikan
+                  width: imageWidth,
+                  height: imageWidth * 0.9,
                   child: Image.asset(
                     _illustrationPath,
-                    fit: BoxFit.contain, // Agar gambar pas tanpa terpotong
+                    fit: BoxFit.contain,
+                    // Penanganan jika gambar aset tidak ditemukan
+                    errorBuilder:
+                        (context, error, stackTrace) => Icon(
+                          Icons.image,
+                          size: imageWidth,
+                          color: Colors.grey,
+                        ),
                   ),
                 ),
               ],
             ),
           ),
+
           const SizedBox(height: 40),
 
-          // Bagian Judul Menu
           const Text(
             "What do you need?",
             style: TextStyle(
@@ -230,9 +228,10 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
               color: Colors.black87,
             ),
           ),
+
           const SizedBox(height: 20),
 
-          // Bagian Grid Menu (4 Tombol)
+          // Grid Menu Navigasi
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
@@ -255,8 +254,6 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
           const SizedBox(height: 40),
         ],
       ),
-
-      // Bottom Navigation Bar
       bottomNavigationBar: BottomNavigationBar(
         items: const <BottomNavigationBarItem>[
           BottomNavigationBarItem(

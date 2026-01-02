@@ -1,16 +1,24 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
-class UserProfileScreen extends StatelessWidget {
+class UserProfileScreen extends StatefulWidget {
   const UserProfileScreen({super.key});
 
+  @override
+  State<UserProfileScreen> createState() => _UserProfileScreenState();
+}
+
+class _UserProfileScreenState extends State<UserProfileScreen> {
   final Color _primaryColor = const Color(0xFF34699A);
 
-  // Data mock (Contoh data yang akan diganti dengan data Firebase di implementasi sebenarnya)
-  final String _username = "Rheika Mosa L";
-  final String _nim = "22EO10022";
-  final String _studyProgram = "Informatika";
-  final String _email = "rheika123@mail.go";
+  String _username = '';
+  String _nim = '';
+  String _studyProgram = '';
+  String _email = '';
+
+  bool _isLoading = true;
 
   // Widget untuk menampilkan field profil
   Widget _buildProfileField(String label, String value) {
@@ -129,13 +137,13 @@ class UserProfileScreen extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              onPressed: () {
-                Navigator.of(dialogContext).pop(); // Tutup dialog
-                // Lakukan proses Logout sebenarnya
+              onPressed: () async {
+                Navigator.of(dialogContext).pop(); // tutup dialog dulu
+                await FirebaseAuth.instance.signOut();
                 Navigator.pushNamedAndRemoveUntil(
                   context,
-                  '/role', // Kembali ke halaman Role Selection
-                  (Route<dynamic> route) => false,
+                  '/role',
+                  (route) => false,
                 );
               },
             ),
@@ -177,10 +185,17 @@ class UserProfileScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildProfileField("Username", _username),
-            _buildProfileField("NIM", _nim),
-            _buildProfileField("Study Program", _studyProgram),
-            _buildProfileField("Email", _email),
+            _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildProfileField("Username", _username),
+                    _buildProfileField("NIM", _nim),
+                    _buildProfileField("Study Program", _studyProgram),
+                    _buildProfileField("Email", _email),
+                  ],
+                ),
 
             const SizedBox(height: 50),
 
@@ -212,5 +227,51 @@ class UserProfileScreen extends StatelessWidget {
       // Bottom Navigation Bar
       bottomNavigationBar: _buildBottomNavBar(context, 0), // Index 0 = Home
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchUserData();
+  }
+
+  Future<void> _fetchUserData() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        setState(() {
+          _isLoading = false;
+        });
+        return;
+      }
+
+      final doc =
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .get();
+
+      if (doc.exists) {
+        final data = doc.data()!;
+        setState(() {
+          _username = data['username'] ?? '';
+          _nim = data['nim'] ?? '';
+          _studyProgram = data['prodi'] ?? '';
+          _email = data['email'] ?? '';
+          _isLoading = false;
+        });
+      } else {
+        // ❗ UID ADA DI AUTH, TAPI DATA TIDAK ADA DI FIRESTORE
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      // ❗ ERROR FIREBASE / PERMISSION
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
 }

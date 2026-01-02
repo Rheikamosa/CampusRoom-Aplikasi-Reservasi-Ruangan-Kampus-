@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -9,8 +10,15 @@ class UserLoginScreen extends StatefulWidget {
 }
 
 class _UserLoginScreenState extends State<UserLoginScreen> {
+  // ==============================
+  // CONTROLLER
+  // ==============================
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+
   bool _obscurePassword = true;
-  // Warna utama (Biru)
+
+  // Warna utama
   final Color _primaryColor = const Color(0xFF34699A);
 
   @override
@@ -18,25 +26,20 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
 
-      // 🚀 PERBAIKAN: Tambahkan AppBar untuk Tombol Kembali
+      // APPBAR
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        // Properti ini secara otomatis akan menampilkan Tombol Kembali
-        // karena UserLoginScreen di-push dari RoleSelectionScreen.
         automaticallyImplyLeading: true,
-
-        // 🌟 Terapkan IconTheme untuk mewarnai tombol kembali
         iconTheme: IconThemeData(color: _primaryColor),
       ),
-      // PERBAIKAN PADDING: Sesuaikan padding body karena sudah ada AppBar
+
       body: SingleChildScrollView(
-        // Kurangi padding vertikal di bagian atas karena sudah ada AppBar
         padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Logo Font Awesome
+            // LOGO
             const FaIcon(
               FontAwesomeIcons.university,
               color: Color(0xFF34699A),
@@ -44,7 +47,7 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 10),
 
-            // Nama Aplikasi
+            // JUDUL APP
             const Text(
               "CampusRoom",
               style: TextStyle(
@@ -55,7 +58,7 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 40),
 
-            // Judul Login
+            // JUDUL LOGIN
             const Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -69,8 +72,10 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 25),
 
-            // Input Email
+            // EMAIL
             TextField(
+              controller: emailController,
+              keyboardType: TextInputType.emailAddress,
               decoration: InputDecoration(
                 labelText: "Email",
                 border: OutlineInputBorder(
@@ -84,8 +89,9 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 20),
 
-            // Input Password
+            // PASSWORD
             TextField(
+              controller: passwordController,
               obscureText: _obscurePassword,
               decoration: InputDecoration(
                 labelText: "Password",
@@ -114,15 +120,14 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 35),
 
-            // Tombol Login
+            // ==============================
+            // TOMBOL LOGIN (STEP 6)
+            // ==============================
             SizedBox(
               width: double.infinity,
               height: 50,
               child: ElevatedButton(
-                onPressed: () {
-                  // Navigasi ke rute /home
-                  Navigator.pushReplacementNamed(context, '/home');
-                },
+                onPressed: loginUser,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _primaryColor,
                   shape: RoundedRectangleBorder(
@@ -137,7 +142,7 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
             ),
             const SizedBox(height: 25),
 
-            // Teks Register Now
+            // REGISTER
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -147,7 +152,6 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
                 ),
                 GestureDetector(
                   onTap: () {
-                    // Navigasi ke rute '/user-register'
                     Navigator.pushNamed(context, '/user-register');
                   },
                   child: Text(
@@ -165,5 +169,35 @@ class _UserLoginScreenState extends State<UserLoginScreen> {
         ),
       ),
     );
+  }
+
+  // LOGIN FIREBASE
+  Future<void> loginUser() async {
+    try {
+      await FirebaseAuth.instance.signInWithEmailAndPassword(
+        email: emailController.text.trim(),
+        password: passwordController.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      Navigator.pushReplacementNamed(context, '/home');
+    } on FirebaseAuthException catch (e) {
+      String message = "Login gagal";
+
+      if (e.code == 'user-not-found') {
+        message = "Email belum terdaftar";
+      } else if (e.code == 'wrong-password') {
+        message = "Password salah";
+      } else if (e.code == 'invalid-email') {
+        message = "Format email tidak valid";
+      }
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 }
